@@ -1,8 +1,8 @@
 # Credit Card Customer Churn Prediction
 
-A machine learning project that predicts which credit card customers are likely to leave (churn) a bank. Several classifiers are compared with cross-validation, and the best performer, a **CatBoost** classifier, is trained and evaluated with a focus on how well it catches churners.
+A machine learning project that predicts which credit card customers are likely to leave (churn) a bank. Five classifiers are compared with cross-validation, and the best performer, a **CatBoost** classifier, is trained inside a scikit-learn pipeline and evaluated on a held-out test set with a focus on how well it catches churners.
 
-Because only a small share of customers churn, the project goes beyond accuracy and evaluates the model with a **precision-recall curve** and **average precision** for the churn class.
+Because only about 16% of customers churn, the project goes beyond accuracy and reports churn-class precision, recall, F1, a confusion matrix, and the Matthews correlation coefficient (MCC). The notebook also checks for disguised missing values and data leakage, and uses permutation importance to show which customer behaviors drive the predictions.
 
 ## Table of Contents
 
@@ -20,11 +20,11 @@ Because only a small share of customers churn, the project goes beyond accuracy 
 
 | | |
 |---|---|
-| **Task** | Binary classification: will a customer churn (`Attrited Customer`) or stay (`Existing Customer`)? |
-| **Challenge** | Imbalanced classes: only about 16% of customers churn |
-| **Models compared** | XGBoost, Decision Tree, Random Forest, CatBoost |
-| **Final model** | `CatBoostClassifier` |
-| **Evaluation** | Cross-validation, accuracy, precision-recall curve, average precision |
+| **Task** | Binary classification: will a customer churn (`is_churn = 1`) or stay (`0`)? |
+| **Challenge** | Imbalanced classes (about 16% churn) and `Unknown` labels that hide missing values in three columns |
+| **Models compared** | XGBoost, Decision Tree, Random Forest, Histogram Gradient Boosting, CatBoost |
+| **Final model** | `CatBoostClassifier` inside a scikit-learn `Pipeline` |
+| **Evaluation** | Cross-validated precision and ROC-AUC; test-set accuracy, churn precision, recall and F1, confusion matrix, MCC; permutation importance |
 | **Notebook** | `credit_card_churn.ipynb` |
 
 Losing customers is expensive for a bank, and it is much cheaper to keep an existing customer than to win a new one. A model that flags customers at risk of churning lets the bank step in early with offers or outreach.
@@ -35,99 +35,119 @@ Losing customers is expensive for a bank, and it is much cheaper to keep an exis
 
 - **Customers:** 10,127
 - **Churn rate:** about 16% (roughly 1,627 churned vs. 8,500 existing customers)
-- **Target:** `Attrition_Flag` (`Existing Customer` or `Attrited Customer`)
+- **Target:** `is_churn`, built from `Attrition_Flag` (`1` = `Attrited Customer`, `0` = `Existing Customer`)
+- **Features used:** 19
 
 ### Features
 
 | Group | Columns |
 |---|---|
-| **Identifier** | `CLIENTNUM` (a customer ID, not a predictive feature) |
 | **Demographics** | `Customer_Age`, `Gender`, `Dependent_count`, `Education_Level`, `Marital_Status`, `Income_Category` |
 | **Account details** | `Card_Category`, `Months_on_book`, `Total_Relationship_Count`, `Months_Inactive_12_mon`, `Contacts_Count_12_mon` |
 | **Credit and spending behavior** | `Credit_Limit`, `Total_Revolving_Bal`, `Avg_Open_To_Buy`, `Total_Amt_Chng_Q4_Q1`, `Total_Trans_Amt`, `Total_Trans_Ct`, `Total_Ct_Chng_Q4_Q1`, `Avg_Utilization_Ratio` |
 
-> The Kaggle version of the file also ends with two pre-computed `Naive_Bayes_Classifier_...` columns. They are not real features and should be excluded from modeling.
+> The raw Kaggle file also contains `CLIENTNUM` (a customer ID, not a predictive feature) and two pre-computed `Naive_Bayes_Classifier_...` columns. They are not real features, so they are excluded from modeling.
+
+### Disguised missing values
+
+The data has no true null values, but three categorical columns use the label `Unknown` to hide missing information:
+
+| Column | `Unknown` rows | Share of data | Churn rate when `Unknown` | Churn rate when known |
+|---|---:|---:|---:|---:|
+| `Education_Level` | 1,519 | 15.0% | 16.9% | 15.9% |
+| `Income_Category` | 1,112 | 11.0% | 16.8% | 16.0% |
+| `Marital_Status` | 749 | 7.4% | 17.2% | 16.0% |
+
+Customers with an `Unknown` label churn only slightly more often than customers with a known value, so the missing labels do not carry a strong churn signal on their own.
 
 To run the notebook, download `BankChurners.csv` from the Kaggle link above and place it in the same folder as the notebook. Please check the dataset's page on Kaggle for its license and attribution terms.
 
 ## Approach
 
 1. **Load the data** from `BankChurners.csv` with pandas and work on a copy of the original dataframe.
-2. **Explore the data** with matplotlib and seaborn (class balance, feature distributions, and relationships with churn).
-3. **Preprocess the features** with a scikit-learn `ColumnTransformer` inside a `Pipeline`:
+2. **Prepare the columns.** Drop the identifier and the two `Naive_Bayes_Classifier_...` columns, and turn `Attrition_Flag` into the binary target `is_churn`.
+3. **Look for disguised missing values.** Count `Unknown` labels in the categorical columns and compare the churn rate of unknown and known rows.
+4. **Check for data leakage.** Each column is tested on its own with a shallow decision tree (`max_depth=3`) using 5-fold stratified cross-validation, and any column whose single-feature ROC-AUC is suspiciously high (above 0.86) is flagged. Column names are also searched for target-like words (`attrition`, `label`, `outcome`, `target`).
+5. **Preprocess the features** with a scikit-learn `ColumnTransformer` inside a `Pipeline`:
    - missing values handled with `SimpleImputer`
    - numeric features scaled with `StandardScaler`
    - categorical features encoded with `OneHotEncoder` and `OrdinalEncoder`
-4. **Split the data** into training and testing sets with `train_test_split`.
-5. **Compare four classifiers** (XGBoost, Decision Tree, Random Forest, CatBoost) using `cross_val_score` and visualize the cross-validation scores in a box plot.
-6. **Train the final model**, a CatBoost classifier, and check its training and testing scores.
-7. **Evaluate the churn class** with a precision-recall curve and average precision, compared against a random-guessing baseline.
+6. **Split the data** into training and test sets, holding out 20% (2,026 customers, 325 of them churners) for testing.
+7. **Compare five classifiers** (XGBoost, Decision Tree, Random Forest, Histogram Gradient Boosting, CatBoost) with cross-validation, scoring each on mean precision and ROC-AUC.
+8. **Train the final model**, a CatBoost classifier, as the last step of the pipeline.
+9. **Evaluate on the test set** with a classification report, confusion matrix, and MCC.
+10. **Explain the model** with permutation importance, measured as the drop in ROC-AUC when a feature is shuffled.
 
 ```python
-cat = CatBoostClassifier(random_state=43, verbose=0)
-cat.fit(x_train_sourced, y_train)
-
-print('Training Score', cat.score(x_train_sourced, y_train))
-print('Testing Score', cat.score(x_test_sourced, y_test))
+cat = CatBoostClassifier(random_state=43, verbose=100)
+piper = Pipeline(steps=[('prep', preprocessed),
+                        ('modelz', cat)])
 ```
 
 ## Results
 
-### Final model (CatBoost)
-
-| Metric | Training | Testing |
-|---|---:|---:|
-| Accuracy | 0.9958 | 0.9758 |
-
-The model scores about **97.6% accuracy** on unseen data. The training score is a little higher than the test score, which is normal for a tree-based model, and the test score is still very strong.
-
-> Accuracy alone can be misleading here: a model that predicted "existing customer" for everyone would already be right about 84% of the time. That is why the churn class is evaluated separately below.
-
 ### Model comparison
 
-Cross-validation scores for the four classifiers:
+Mean cross-validation scores on the training data, sorted by precision (churn class):
 
-![Cross-validation comparison of models](images/model_comparison.png)
+| Model | Mean CV precision | Mean CV ROC-AUC |
+|---|---:|---:|
+| **CatBoost** | **0.975** | **0.994** |
+| Histogram Gradient Boosting | 0.971 | 0.993 |
+| XGBoost | 0.967 | 0.992 |
+| Random Forest | 0.943 | 0.987 |
+| Decision Tree | 0.667 | 0.873 |
 
-| Model | Mean CV score |
-|---|---|
-| XGBoost | _add value_ |
-| Decision Tree | _add value_ |
-| Random Forest | _add value_ |
-| CatBoost | _add value_ |
+CatBoost scored highest on both metrics and was chosen as the final model. The three boosting models are close to each other, and the single Decision Tree is far behind, as expected, since the ensemble models combine many trees.
 
-The single Decision Tree scored lowest of the four, as expected, since the ensemble models combine many trees.
+### Final model (CatBoost) on the test set
 
-### Precision-recall curve (churn class)
+Test set: 2,026 customers (1,701 existing, 325 churned).
 
-The churn class is treated as the positive class, and the dashed line shows the baseline of random guessing, which equals the churn rate (0.16).
+| Class | Precision | Recall | F1-score | Support |
+|---|---:|---:|---:|---:|
+| Existing customer (0) | 0.976 | 0.990 | 0.983 | 1,701 |
+| **Churned customer (1)** | **0.944** | **0.874** | **0.907** | 325 |
+| Accuracy | | | 0.971 | 2,026 |
+| Macro average | 0.960 | 0.932 | 0.945 | 2,026 |
+| Weighted average | 0.971 | 0.971 | 0.971 | 2,026 |
 
-![Precision-Recall Curve for the churn class](images/precision_recall_curve.png)
+**Matthews correlation coefficient (MCC): 0.891**
 
-| Metric | Value |
-|---|---|
-| Average precision (churn class) | _add value_ |
-| Random-guessing baseline | 0.16 |
+Confusion matrix:
 
-How to read the curve:
+| | Predicted: stays | Predicted: churns |
+|---|---:|---:|
+| **Actual: stays** | 1,684 | 17 |
+| **Actual: churns** | 41 | 284 |
 
-- **Recall** is the share of churners the model catches. **Precision** is the share of flagged customers who really would have churned.
-- Precision stays close to 1.0 across most of the recall range, so the model can catch most churners while almost every customer it flags is a genuine churn risk.
-- Precision only drops sharply when the model is pushed to catch nearly all churners (recall close to 1.0).
-- The curve sits far above the 0.16 baseline, so the model is much better than random guessing.
+How to read the results:
+
+- The model catches **284 of the 325 churners** (87.4% recall), and about **94.4% of the customers it flags** really do churn (precision).
+- It raises only **17 false alarms** among 1,701 loyal customers, and misses 41 churners.
+- Overall accuracy is 97.1%, but accuracy alone can be misleading here: a model that predicted "existing customer" for everyone would already be right about 84% of the time. That is why the churn class is evaluated separately, and MCC (0.891) gives a single balanced score that accounts for both classes.
+
+### Feature importance
+
+Permutation importance shows how much the model's ROC-AUC drops when a single feature is shuffled.
+
+![Permutation importance](images/permutation_importance.png)
+
+- **`Total_Trans_Ct`** (roughly 0.22) and **`Total_Trans_Amt`** (roughly 0.09) dominate. How often and how much a customer uses the card matters far more than anything else.
+- Every other feature, including `Total_Relationship_Count`, `Total_Amt_Chng_Q4_Q1`, `Total_Revolving_Bal` and `Total_Ct_Chng_Q4_Q1`, is below about 0.01.
+- Demographic features such as `Customer_Age` and marital status contribute very little.
 
 ## Project Structure
 
 ```
-credit-card-churn/
+Credit-Card-Churn-Prediction/
 ├── README.md
 ├── requirements.txt
 ├── .gitignore
 ├── credit_card_churn.ipynb    # main notebook
 ├── BankChurners.csv           # dataset (download from Kaggle)
 └── images/
-    ├── model_comparison.png
-    └── precision_recall_curve.png
+    └── permutation_importance.png
 ```
 
 ## How to Run
@@ -135,8 +155,8 @@ credit-card-churn/
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/YOUR-USERNAME/YOUR-REPO.git
-   cd YOUR-REPO
+   git clone https://github.com/kidnextdoor57/Credit-Card-Churn-Prediction.git
+   cd Credit-Card-Churn-Prediction
    ```
 
 2. Install the dependencies:
@@ -148,7 +168,7 @@ credit-card-churn/
 3. Download `BankChurners.csv` from [Kaggle](https://www.kaggle.com/datasets/sakshigoyal7/credit-card-customers) and place it in the project folder, next to the notebook. It is loaded with a relative path:
 
    ```python
-   df1 = pd.read_csv('BankChurners.csv')
+   df_train = pd.read_csv('BankChurners.csv')
    ```
 
 4. Launch Jupyter and run all cells from top to bottom:
@@ -165,6 +185,7 @@ credit-card-churn/
 - matplotlib
 - seaborn
 - scikit-learn
+- scipy
 - catboost
 - xgboost
 - jupyter
@@ -172,18 +193,17 @@ credit-card-churn/
 Install everything with:
 
 ```bash
-pip install pandas numpy matplotlib seaborn scikit-learn catboost xgboost jupyter
+pip install pandas numpy matplotlib seaborn scikit-learn scipy catboost xgboost jupyter
 ```
 
 ## Possible Improvements
 
-- Use **stratified** train/test splits and stratified cross-validation so the roughly 16% churn rate is preserved in every fold.
-- Choose a **decision threshold** based on business cost: for example, accept lower precision to catch more churners if a retention offer is cheap.
-- Report precision, recall, and F1 for the churn class at the chosen threshold, along with a confusion matrix.
-- Tune the hyperparameters of CatBoost and XGBoost, or handle the imbalance with class weights.
-- Add feature importance or SHAP plots to explain which behaviors (such as transaction counts or inactivity) signal churn.
+- Choose the **decision threshold** from business costs. For example, accept lower precision to catch more churners if a retention offer is cheap, then report how precision and recall change at that threshold.
+- Tune the hyperparameters of CatBoost and the other boosting models, or handle the imbalance with class weights.
+- Add SHAP plots to show not only which features matter, but in which direction they push the churn prediction.
 - Check probability calibration if the predicted probabilities will be used to rank customers by risk.
 - Try feature engineering, such as ratios between spending and credit limit.
+- Test the model on newer data, since customer behavior can change over time.
 
 ## Acknowledgements
 
