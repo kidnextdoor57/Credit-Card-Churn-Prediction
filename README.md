@@ -25,7 +25,8 @@ Because only about 16% of customers churn, the project goes beyond accuracy and 
 | **Models compared** | XGBoost, Decision Tree, Random Forest, Histogram Gradient Boosting, CatBoost |
 | **Final model** | `CatBoostClassifier` inside a scikit-learn `Pipeline` |
 | **Evaluation** | Cross-validated precision and ROC-AUC; test-set accuracy, churn precision, recall and F1, confusion matrix, MCC; permutation importance |
-| **Notebook** | `credit_card_churn.ipynb` |
+| **Notebook** | `notebooks/credit_card_churn.ipynb` |
+| **Reusable code** | `src/features/preprocessing.py` (preprocessing pipeline) |
 
 Losing customers is expensive for a bank, and it is much cheaper to keep an existing customer than to win a new one. A model that flags customers at risk of churning lets the bank step in early with offers or outreach.
 
@@ -60,7 +61,7 @@ The data has no true null values, but three categorical columns use the label `U
 
 Customers with an `Unknown` label churn only slightly more often than customers with a known value, so the missing labels do not carry a strong churn signal on their own.
 
-To run the notebook, download `BankChurners.csv` from the Kaggle link above and place it in the same folder as the notebook. Please check the dataset's page on Kaggle for its license and attribution terms.
+To run the notebook, download `BankChurners.csv` from the Kaggle link above and place it in the `data/` folder. Please check the dataset's page on Kaggle for its license and attribution terms.
 
 ## Approach
 
@@ -68,10 +69,14 @@ To run the notebook, download `BankChurners.csv` from the Kaggle link above and 
 2. **Prepare the columns.** Drop the identifier and the two `Naive_Bayes_Classifier_...` columns, and turn `Attrition_Flag` into the binary target `is_churn`.
 3. **Look for disguised missing values.** Count `Unknown` labels in the categorical columns and compare the churn rate of unknown and known rows.
 4. **Check for data leakage.** Each column is tested on its own with a shallow decision tree (`max_depth=3`) using 5-fold stratified cross-validation, and any column whose single-feature ROC-AUC is suspiciously high (above 0.86) is flagged. Column names are also searched for target-like words (`attrition`, `label`, `outcome`, `target`).
-5. **Preprocess the features** with a scikit-learn `ColumnTransformer` inside a `Pipeline`:
+5. **Preprocess the features** with a scikit-learn `ColumnTransformer` inside a `Pipeline`. This logic lives in `src/features/preprocessing.py` (the `create_preprocessing` function), so it is kept separate from the notebook and can be reused:
+   - columns are split by type: numeric (`int` / `float`) and categorical (`object`)
+   - the customer ID and the two `Naive_Bayes_Classifier_...` columns are excluded
+   - `Card_Category` is handled on its own, using the fixed order Blue, Silver, Gold, Platinum
    - missing values handled with `SimpleImputer`
    - numeric features scaled with `StandardScaler`
-   - categorical features encoded with `OneHotEncoder` and `OrdinalEncoder`
+   - the other categorical features encoded with `OneHotEncoder`
+   - a small custom `Dropper` transformer (a scikit-learn `BaseEstimator` / `TransformerMixin`) removes a given list of columns
 6. **Split the data** into training and test sets, holding out 20% (2,026 customers, 325 of them churners) for testing.
 7. **Compare five classifiers** (XGBoost, Decision Tree, Random Forest, Histogram Gradient Boosting, CatBoost) with cross-validation, scoring each on mean precision and ROC-AUC.
 8. **Train the final model**, a CatBoost classifier, as the last step of the pipeline.
@@ -144,11 +149,26 @@ Credit-Card-Churn-Prediction/
 ├── README.md
 ├── requirements.txt
 ├── .gitignore
-├── credit_card_churn.ipynb    # main notebook
-├── BankChurners.csv           # dataset (download from Kaggle)
+├── .gitattributes
+├── notebooks/
+│   └── credit_card_churn.ipynb    # main notebook
+├── src/
+│   └── features/
+│       └── preprocessing.py       # preprocessing pipeline (create_preprocessing)
+├── data/
+│   └── BankChurners.csv           # dataset (download from Kaggle)
+├── catboost_info/                 # CatBoost training logs (auto-generated)
 └── images/
     └── permutation_importance.png
 ```
+
+| Folder / file | What it holds |
+|---|---|
+| `notebooks/` | The analysis notebook: data checks, model comparison, final model and evaluation |
+| `src/features/` | Reusable preprocessing code, kept out of the notebook |
+| `data/` | The raw dataset (not redistributed here, see the Dataset section) |
+| `catboost_info/` | Files CatBoost writes while training (loss curves, logs). Safe to delete; they are regenerated on each run |
+| `images/` | Figures used in this README |
 
 ## How to Run
 
@@ -165,16 +185,16 @@ Credit-Card-Churn-Prediction/
    pip install -r requirements.txt
    ```
 
-3. Download `BankChurners.csv` from [Kaggle](https://www.kaggle.com/datasets/sakshigoyal7/credit-card-customers) and place it in the project folder, next to the notebook. It is loaded with a relative path:
+3. Download `BankChurners.csv` from [Kaggle](https://www.kaggle.com/datasets/sakshigoyal7/credit-card-customers) and place it in the `data/` folder. The notebook sits in `notebooks/`, so it loads the file with a relative path that goes up one level:
 
    ```python
-   df_train = pd.read_csv('BankChurners.csv')
+   df_train = pd.read_csv('../data/BankChurners.csv')
    ```
 
 4. Launch Jupyter and run all cells from top to bottom:
 
    ```bash
-   jupyter notebook credit_card_churn.ipynb
+   jupyter notebook notebooks/credit_card_churn.ipynb
    ```
 
 ## Requirements
